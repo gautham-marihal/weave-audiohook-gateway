@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+test
+scripts
+.git
+.github
+.env
+.env.*
+!.env.example
+*.jsonl
+connections*.json
+records

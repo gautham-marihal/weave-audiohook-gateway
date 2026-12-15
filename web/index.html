@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Call assist</title>
+        <link rel="icon" href="data:," />
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link
+            rel="stylesheet"
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@600;700&family=IBM+Plex+Mono:wght@400;500&display=swap"
+        />
+        <link rel="stylesheet" href="app.css" />
+        <script src="app.js" defer></script>
+    </head>
+    <body>
+        <div class="app">
+            <header class="top">
+                <div class="brand">
+                    <span class="logo" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round">
+                            <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2" />
+                        </svg>
+                    </span>
+                    <h1>Call assist</h1>
+                    <span id="badge" class="badge" hidden></span>
+                </div>
+                <div id="speakers" class="speakers" hidden></div>
+                <div id="tabs" class="tabs" role="tablist" aria-label="Views" hidden>
+                    <button id="tab-transcript" class="tab" role="tab" aria-controls="view" aria-selected="true">
+                        Transcript <span id="line-count" class="mono count"></span>
+                    </button>
+                    <button id="tab-notes" class="tab" role="tab" aria-controls="view" aria-selected="false">
+                        Notes <span id="notes-hint" class="hint"></span>
+                    </button>
+                </div>
+            </header>
+            <div id="banner" class="banner" role="status" hidden></div>
+            <main id="view" class="view" tabindex="-1"></main>
+            <footer id="footer" class="foot"></footer>
+        </div>
+    </body>
+</html>

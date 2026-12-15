@@ -1,0 +1,8 @@
+dist
+node_modules
+coverage
+package-lock.json
+src/audiohook
+test/audiohook
+test/support/clientwebsocket.ts
+test/support/mediasource-tone.ts

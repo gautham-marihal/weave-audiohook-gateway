@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+# Local connection lists hold client secrets: never commit them
+connections*.json
+records/
+*.jsonl

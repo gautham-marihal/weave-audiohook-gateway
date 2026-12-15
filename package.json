@@ -1,0 +1,45 @@
+{
+  "name": "weave-audiohook-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Receives live call audio from Genesys Cloud AudioHook Monitor for transcription and agent assistance.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "dist/src/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/src/index.js",
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build",
+    "new-connection": "tsx scripts/new-connection.ts",
+    "test-client": "tsx scripts/test-client.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.1190.0",
+    "@fastify/websocket": "^11.3.8",
+    "fastify": "^5.12.9",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "esbuild": false
+  }
+}
