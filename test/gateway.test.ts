@@ -10,7 +10,7 @@ import { createClientSession, StreamDuration, type ClientSession, type JsonObjec
 import type { SessionRecord } from '../src/record';
 import { AUDIOHOOK_PATH, buildServer, HEALTH_PATH, type Gateway } from '../src/server';
 import type { TranscriptEvent } from '../src/transcribe/call';
-import { makeConnection, readEvents, storeOf, type TestConnection } from './helpers';
+import { makeConnection, readEvents, signedHeaders, storeOf, type TestConnection } from './helpers';
 import { createClientWebSocket } from './support/clientwebsocket';
 import { startFakeOpenAI, wordsFor, type FakeOpenAI } from './support/fake-openai';
 import { createToneMediaSource } from './support/mediasource-tone';
@@ -64,7 +64,7 @@ beforeAll(async () => {
                 calls.add(e);
             },
         },
-        agentPage: { settings: { key: pageKey, frameAncestors: [] }, calls, transcriptionOn: true },
+        agentPage: { settings: { key: pageKey, frameAncestors: [] }, calls, transcriptionOn: true, notesOn: true },
         logger: false,
         minFailureMs: 50,
     });
@@ -161,6 +161,67 @@ describe('gateway', () => {
         expect(rec.refusedBecause).toMatch(/FAILED/);
         expect(rec.audioSeconds).toBe(0);
         expect(rec.connectionId).toBeNull();
+    }, 15000);
+
+    test('a malformed signature is refused and the gateway keeps running', async () => {
+        const headers = signedHeaders({ apiKey: stereo.apiKey, clientSecret: stereo.clientSecret, host: base });
+        headers['signature'] = 'sig1=:AAAA:';
+        const sessionId = headers['audiohook-session-id']!;
+        const said = await new Promise<string>((resolve, reject) => {
+            const ws = new WebSocket(`ws://${base}${AUDIOHOOK_PATH}`, { headers });
+            ws.once('message', (m) => {
+                resolve(String(m));
+                ws.close();
+            });
+            ws.once('error', reject);
+        });
+        expect(JSON.parse(said)).toMatchObject({ type: 'disconnect', parameters: { reason: 'unauthorized' } });
+        expect((await fetch(`http://${base}${HEALTH_PATH}`)).status).toBe(200);
+        for (let i = 0; i < 100 && !records.some((r) => r.sessionId === sessionId); i += 1) await new Promise((r) => setTimeout(r, 20));
+        expect(records.find((r) => r.sessionId === sessionId)).toMatchObject({
+            closeReason: 'refused',
+            refusedBecause: expect.stringMatching(/INVALID/),
+        });
+    }, 15000);
+
+    test('a refused client that ignores the refusal is disconnected', async () => {
+        const own = await buildServer({ store: storeOf(stereo), emit: () => {}, logger: false, minFailureMs: 50, refusedCloseMs: 200 });
+        await own.app.listen({ host: '127.0.0.1', port: 0 });
+        try {
+            const started = Date.now();
+            const ws = new WebSocket(`ws://127.0.0.1:${(own.app.server.address() as AddressInfo).port}${AUDIOHOOK_PATH}`);
+            // Hears the refusal and does nothing
+            await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+            expect(Date.now() - started).toBeLessThan(3000);
+            for (let i = 0; i < 50 && own.sessions.size > 0; i += 1) await new Promise((r) => setTimeout(r, 20));
+            expect(own.sessions.size).toBe(0);
+        } finally {
+            await own.app.close();
+        }
+    }, 15000);
+
+    test('a connection cut without a close is recorded as dropped', async () => {
+        const sessionId = randomUUID();
+        let socket: WebSocket | undefined;
+        createClientSession({
+            uri: `ws://${base}${AUDIOHOOK_PATH}`,
+            mediaSource: createToneMediaSource(StreamDuration.fromSeconds(10)),
+            organizationId: randomUUID(),
+            sessionId,
+            conversationId: randomUUID(),
+            participant: { id: randomUUID(), ani: '', aniName: '', dnis: '' },
+            languageParam: 'en-US',
+            createWebSocket: (o) => (socket = createClientWebSocket(o) as WebSocket),
+            logger: silent,
+            authInfo: { apiKey: stereo.apiKey, clientSecret: new Uint8Array(Buffer.from(stereo.clientSecret, 'base64')) },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        socket?.terminate();
+        let rec: SessionRecord | undefined;
+        for (let i = 0; i < 100 && !(rec = records.find((r) => r.sessionId === sessionId)); i += 1)
+            await new Promise((r) => setTimeout(r, 20));
+        expect(rec).toMatchObject({ closeReason: 'dropped', connectionId: stereo.id });
+        expect(rec?.audioSeconds).toBeGreaterThan(0);
     }, 15000);
 
     test('a connection pinned to one Genesys organization refuses any other', async () => {

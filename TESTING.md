@@ -55,10 +55,10 @@ matters is that turns go in and come back with no errors.
    TRANSCRIPTION_LANGUAGES=en
    RECORDS_FILE=./out/records.jsonl
    TRANSCRIPTS_FILE=./out/transcripts.jsonl
-   AGENT_PAGE_KEY=<a new key: run openssl rand -base64 32>
+   AGENT_PAGE_KEY=<a new key: run openssl rand -hex 32>
    ```
 
-   On Windows without `openssl`, `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
+   On Windows without `openssl`, `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
    makes one too.
 
 4. Build and start the gateway. Leave it running.
@@ -69,7 +69,8 @@ matters is that turns go in and come back with no errors.
    ```
 
    The log must include `"msg":"transcription on"` with `"model":"gpt-live-transcribe"` and `"languages":["en"]`, and
-   `"msg":"agent page on at /agent/"`. If it says `transcription off: OPENAI_API_KEY is not set`, the key did not load.
+   `"msg":"agent page on at /agent/"`. If it says `transcription off: neither STT_STREAM_URL nor OPENAI_API_KEY is set`, the key did not
+   load. If it says `"engine":"stream"`, `STT_STREAM_URL` is set and is used instead of OpenAI: remove it for this test.
 
 5. Make a conversation id for the test call, and open the agent's page for it **before** the call starts:
 
@@ -129,19 +130,21 @@ key nor the page key appears anywhere in it.
 
 All of these are in the gateway's log. None of them affects the call itself.
 
-| Log message                                                        | What it means                                                        | What to do                                                                                                                 |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `transcription off: OPENAI_API_KEY is not set`                     | The key was not read                                                 | Start with `node --env-file=.env …` and check the `OPENAI_API_KEY=` line                                                   |
-| `OpenAI refused the API key` (status 401 or 403)                   | Wrong, revoked or restricted key                                     | Check the key and its project's permissions                                                                                |
-| `OpenAI refused the transcription session` (with `code`, `param`)  | OpenAI rejected the settings the gateway sent                        | Send us the whole line. Usually the model is not enabled for the project, or the session format differs from OpenAI's docs |
-| `OpenAI refused the connection` (with `status`)                    | OpenAI refused the WebSocket upgrade for another reason              | Send us the status                                                                                                         |
-| `transcription connection lost; reconnecting`                      | The connection to OpenAI dropped; it retries after 0.5, 1, 2, 4, 8 s | Fine once. Repeated: check network, proxy or firewall rules for `wss://api.openai.com`                                     |
-| `OpenAI could not be reached; transcription stopped for this call` | All retries failed                                                   | Same as above                                                                                                              |
-| `OpenAI reported an error` (with `code`)                           | OpenAI rejected one message, usually one turn                        | Send us the line; that turn is counted in `lostTurns`                                                                      |
-| `a turn could not be transcribed`                                  | OpenAI said it failed on one turn                                    | Send us the line                                                                                                           |
-| `connection refused` with `Signatures do not match`                | The Genesys test client's secret was changed on the way              | On Git Bash, add `MSYS_NO_PATHCONV=1` (see above); otherwise re-copy the secret                                            |
-| `notes could not be written` (with `problem`, `detail`)            | OpenAI did not return notes; `detail` has the HTTP status and code   | Send us the line. Often `gpt-6-luna` is not enabled for the project; `NOTES_MODEL` picks another model                     |
-| `agent page off: AGENT_PAGE_KEY is not set`                        | The page key was not read                                            | Check the `AGENT_PAGE_KEY=` line in `.env`                                                                                 |
+| Log message                                                           | What it means                                                        | What to do                                                                                                                 |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `transcription off: neither STT_STREAM_URL nor OPENAI_API_KEY is set` | The key was not read                                                 | Start with `node --env-file=.env …` and check the `OPENAI_API_KEY=` line                                                   |
+| `speech-to-text refused the stream` (with `reason`)                   | The streaming service (`STT_STREAM_URL`) turned the call down        | Check `STT_MODEL`; the service lists its models at `/stt/api/v1/transcriptions/models`                                     |
+| `speech-to-text connection lost; reconnecting` / `giving up`          | The streaming service could not be reached or dropped the connection | Check the gateway can reach the service's host                                                                             |
+| `OpenAI refused the API key` (status 401 or 403)                      | Wrong, revoked or restricted key                                     | Check the key and its project's permissions                                                                                |
+| `OpenAI refused the transcription session` (with `code`, `param`)     | OpenAI rejected the settings the gateway sent                        | Send us the whole line. Usually the model is not enabled for the project, or the session format differs from OpenAI's docs |
+| `OpenAI refused the connection` (with `status`)                       | OpenAI refused the WebSocket upgrade for another reason              | Send us the status                                                                                                         |
+| `transcription connection lost; reconnecting`                         | The connection to OpenAI dropped; it retries after 0.5, 1, 2, 4, 8 s | Fine once. Repeated: check network, proxy or firewall rules for `wss://api.openai.com`                                     |
+| `OpenAI could not be reached; transcription stopped for this call`    | All retries failed                                                   | Same as above                                                                                                              |
+| `OpenAI reported an error` (with `code`)                              | OpenAI rejected one message, usually one turn                        | Send us the line; that turn is counted in `lostTurns`                                                                      |
+| `a turn could not be transcribed`                                     | OpenAI said it failed on one turn                                    | Send us the line                                                                                                           |
+| `connection refused` with `Signatures do not match`                   | The Genesys test client's secret was changed on the way              | On Git Bash, add `MSYS_NO_PATHCONV=1` (see above); otherwise re-copy the secret                                            |
+| `notes could not be written` (with `problem`, `detail`)               | OpenAI did not return notes; `detail` has the HTTP status and code   | Send us the line. Often `gpt-6-luna` is not enabled for the project; `NOTES_MODEL` picks another model                     |
+| `agent page off: AGENT_PAGE_KEY is not set`                           | The page key was not read                                            | Check the `AGENT_PAGE_KEY=` line in `.env`                                                                                 |
 
 On the page itself: **You can't see this call's notes** means the key after `#key=` does not match `AGENT_PAGE_KEY`;
 **Open this page from a call** means the `conversation=` value is missing or not a UUID; **Reconnecting** means the

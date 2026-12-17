@@ -204,7 +204,14 @@ export const writeNotes = async (
             timedOut ? 'timeout' : 'network',
         );
     }
-    const body = (await res.json().catch(() => ({}))) as ResponsesBody;
+    let body: ResponsesBody;
+    try {
+        body = (await res.json()) as ResponsesBody;
+    } catch (err) {
+        // The time limit covers reading the answer too
+        if (err instanceof Error && err.name === 'TimeoutError') throw new NotesError('OpenAI took too long to write the notes', 'timeout');
+        body = {};
+    }
     if (!res.ok) {
         const code = typeof body.error?.code === 'string' ? body.error.code : '';
         throw new NotesError(`OpenAI refused the notes request (HTTP ${res.status})`, code ? `${res.status} ${code}` : String(res.status));

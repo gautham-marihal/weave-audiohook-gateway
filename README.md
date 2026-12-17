@@ -2,10 +2,13 @@
 
 Receives live call audio from **Genesys Cloud AudioHook Monitor**, for calls between a customer and a human agent.
 Genesys opens one WebSocket per call; the gateway checks the call is signed with a known key, transcribes the call
-live with OpenAI, and writes one record per call. No Weave agent, Agent Builder or mxbot is involved.
+live (with a streaming speech-to-text service, or with OpenAI), and writes one record per call. No Weave agent, Agent
+Builder or mxbot is involved.
 
 **Status:** receiving, live transcription, the notes and the agent's page are built. They are tested against local
-stand-ins for OpenAI; they have not yet been run against OpenAI itself or shown inside Genesys. Not built yet:
+stand-ins for OpenAI; they have not yet been run against OpenAI itself or shown inside Genesys. Transcription with a
+streaming speech-to-text service (IntelliCall STT, model `whisper`) has been run locally with a recorded two-voice
+call. Not built yet:
 
 1. Showing the page in a tab beside the call in Genesys (Interaction Widget). The page is ready for it; the Genesys
    set-up, and how the page learns who the agent is (Genesys sign-in), are still to be confirmed. Until then the page
@@ -63,25 +66,27 @@ npm run test-client -- --uri ws://localhost:8080/api/v1/audiohook/ws --api-key <
 All settings are environment variables; see [`.env.example`](.env.example). The gateway refuses to start with any
 missing or invalid value and lists every problem.
 
-| Variable                      | Meaning                                                         | Default                                |
-| ----------------------------- | --------------------------------------------------------------- | -------------------------------------- |
-| `HOST`, `PORT`                | Where to listen                                                 | `127.0.0.1`, `8080` (image: `0.0.0.0`) |
-| `LOG_LEVEL`                   | `fatal` … `trace`                                               | `info`                                 |
-| `CONNECTIONS_SECRET_ID`       | AWS Secrets Manager secret holding the connections (production) | none                                   |
-| `CONNECTIONS_FILE`            | Local JSON file holding the connections (development only)      | none                                   |
-| `CONNECTIONS_REFRESH_SECONDS` | How often the secret is read again                              | `60`                                   |
-| `RECORDS_FILE`                | Also append session records here, one JSON object per line      | none                                   |
-| `SHUTDOWN_GRACE_SECONDS`      | How long a stopping instance waits for open calls               | `25`                                   |
-| `OPENAI_API_KEY`              | Turns transcription on. Not set: calls are not transcribed      | none                                   |
-| `TRANSCRIPTION_LANGUAGES`     | Language codes for every call, comma separated (`en,es`)        | the call's language from Genesys       |
-| `TRANSCRIPTION_MODEL`         | OpenAI transcription model                                      | `gpt-live-transcribe`                  |
-| `OPENAI_REALTIME_URL`         | OpenAI's realtime transcription address (`ws://` only locally)  | OpenAI's documented address            |
-| `TRANSCRIPTS_FILE`            | Also append final transcript lines here, one per line           | none                                   |
-| `NOTES_MODEL`                 | OpenAI model that writes the notes (same key)                   | `gpt-6-luna`                           |
-| `OPENAI_API_URL`              | OpenAI's API address (`http://` only locally)                   | `https://api.openai.com/v1`            |
-| `AGENT_PAGE_KEY`              | Turns the agent's page on; the page's access key (32+ chars)    | none (page off)                        |
-| `AGENT_PAGE_FRAME_ANCESTORS`  | `https://` origins that may show the page in a frame            | none (no framing)                      |
-| `CALL_RETENTION_MINUTES`      | How long an ended call stays on the page (1 to 1440)            | `60`                                   |
+| Variable                      | Meaning                                                                            | Default                                |
+| ----------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------- |
+| `HOST`, `PORT`                | Where to listen                                                                    | `127.0.0.1`, `8080` (image: `0.0.0.0`) |
+| `LOG_LEVEL`                   | `fatal` … `trace`                                                                  | `info`                                 |
+| `CONNECTIONS_SECRET_ID`       | AWS Secrets Manager secret holding the connections (production)                    | none                                   |
+| `CONNECTIONS_FILE`            | Local JSON file holding the connections (development only)                         | none                                   |
+| `CONNECTIONS_REFRESH_SECONDS` | How often the secret is read again                                                 | `60`                                   |
+| `RECORDS_FILE`                | Also append session records here, one JSON object per line                         | none                                   |
+| `SHUTDOWN_GRACE_SECONDS`      | How long a stopping instance waits for open calls                                  | `25`                                   |
+| `STT_STREAM_URL`              | Transcribes with this streaming speech-to-text service (`wss://`, ahead of OpenAI) | none                                   |
+| `STT_MODEL`                   | The model that service uses (for example `whisper`)                                | the service's default                  |
+| `OPENAI_API_KEY`              | Transcribes with OpenAI when `STT_STREAM_URL` is not set                           | none (no transcription)                |
+| `TRANSCRIPTION_LANGUAGES`     | Language codes for every call, comma separated (`en,es`)                           | the call's language from Genesys       |
+| `TRANSCRIPTION_MODEL`         | OpenAI transcription model                                                         | `gpt-live-transcribe`                  |
+| `OPENAI_REALTIME_URL`         | OpenAI's realtime transcription address (`ws://` only locally)                     | OpenAI's documented address            |
+| `TRANSCRIPTS_FILE`            | Also append final transcript lines here, one per line                              | none                                   |
+| `NOTES_MODEL`                 | OpenAI model that writes the notes (same key)                                      | `gpt-6-luna`                           |
+| `OPENAI_API_URL`              | OpenAI's API address (`http://` only locally)                                      | `https://api.openai.com/v1`            |
+| `AGENT_PAGE_KEY`              | Turns the agent's page on; the page's access key (32+ chars)                       | none (page off)                        |
+| `AGENT_PAGE_FRAME_ANCESTORS`  | `https://` origins that may show the page in a frame                               | none (no framing)                      |
+| `CALL_RETENTION_MINUTES`      | How long an ended call stays on the page (1 to 1440)                               | `60`                                   |
 
 ## Connections
 
@@ -156,7 +161,33 @@ dropped call, so a call open on an instance that stops ends there.
 
 ## Transcription
 
-On when `OPENAI_API_KEY` is set. It follows OpenAI's
+On when `STT_STREAM_URL` or `OPENAI_API_KEY` is set. With neither, calls are not transcribed.
+
+### With a streaming speech-to-text service
+
+When `STT_STREAM_URL` is set it is used, even if `OPENAI_API_KEY` is also set (the key then only writes the notes).
+Built for IntelliCall STT (`wss://<host>/stt/api/v1/streams/audio`, following its Developers page, read 2026-12-17)
+and run with model `whisper`, which runs on its own servers.
+
+- **One stream per speaker.** Each speaker's 8 kHz audio goes over its own WebSocket as it arrives, as 16-bit PCM,
+  after a first message `{ callId, audioFormat: 'l16', sampleRate, language, model, transcripts: true }` (the first of
+  the languages, and `STT_MODEL`; left out when not set, so the service's defaults apply). The service finds the
+  sentences itself; the gateway's turn detection is not used.
+- **Sentences.** Each sentence comes back whole, about 3 seconds after it is spoken (measured with `whisper`), and
+  becomes a final line. There are no forming words. At the end of the call the gateway sends `{ type: 'end' }` and
+  waits up to 10 seconds for the last sentences.
+- **Times.** The service times each sentence as its own clock at the start of the stream plus the sentence's place in
+  the audio. The gateway maps that back onto the call, pauses included, which assumes the gateway's and the service's
+  clocks agree (NTP). If they do not, every line shifts by the difference, the same for both speakers.
+- **Failures never affect the call.** A dropped connection reconnects after 0.5, 1, 2, 4 and 8 seconds and the audio
+  in between is marked lost; audio waits up to 15 seconds for a connection. A refused stream (for example a model the
+  service cannot run) stops transcription for that call; the log gets the service's reason, never words.
+- **No key.** The connection carries no credentials, so the service must be reachable only by the gateway or trusted
+  to be open.
+
+### With OpenAI
+
+On when `OPENAI_API_KEY` is set and `STT_STREAM_URL` is not. It follows OpenAI's
 [realtime transcription guide](https://developers.openai.com/api/docs/guides/realtime-transcription) (read
 2026-12-15).
 
@@ -207,13 +238,47 @@ notes when the call ends. It follows the approved design (design doc §7.4).
   (`store: false`, so OpenAI does not keep the request). Each item points at the transcript line it came from; the page
   shows its time and jumps to it. A promise is shown in quotes only when those words really are in what the agent
   said. If the notes fail, the page says why and offers Try again; the transcript is still there. "Copy for wrap-up"
-  copies the notes as plain text.
-- **API.** `GET /api/v1/calls/<id>` (the call now), `GET …/events` (live), `POST …/notes` (write again after a
+  copies the notes as plain text. Notes are written only when `OPENAI_API_KEY` is set; without it the page has no
+  Notes tab and no wrap-up button, only the transcript.
+- **API.** `GET /api/v1/calls/<id>` (the call now, with whether transcription and notes are on), `GET …/events` (live), `POST …/notes` (write again after a
   failure), `POST …/feedback` with `{ "right": true | false }` (logged as a count, never content). All need
   `Authorization: Bearer <AGENT_PAGE_KEY>`.
 - **Security.** The key sits after `#` in the address, which browsers never send to a server, so it stays out of logs.
   The page sets a strict Content Security Policy (its own scripts only; nothing on the call can become markup) and may
   be framed only by `AGENT_PAGE_FRAME_ANCESTORS`.
+
+### Turning it on
+
+On a server run from `docker-compose.hub.yml`, in the folder with `.env`:
+
+```bash
+echo "AGENT_PAGE_KEY=$(openssl rand -hex 32)" >> .env   # hex: a "+" in the key is easy to mangle in an address
+docker compose -f docker-compose.hub.yml up -d          # .env is read only at start
+docker compose -f docker-compose.hub.yml logs gateway | grep -E "agent page|transcription"
+```
+
+The log must say `agent page on at /agent/`. Then open the address above with a conversation id and the key, and run
+a test call with `test-client --conversation <that id>`. Without `OPENAI_API_KEY` the page says **This call isn't
+being transcribed**: the transcript and the notes need transcription on (`transcription on` in the log), and the
+OpenAI project must be allowed to use `gpt-live-transcribe` and the notes model (`NOTES_MODEL`, default `gpt-6-luna`).
+
+### Showing it in Genesys (Interaction Widget)
+
+Not yet tried; check each point with a test call.
+
+- **Application URL:** `https://<gateway>/agent/?conversation={{gcConversationId}}#key=<AGENT_PAGE_KEY>`.
+  `{{gcConversationId}}` is the placeholder we expect Genesys to fill with the call's conversation id, and Genesys must
+  keep the `#key=` part. Neither is confirmed: if the page says **Open this page from a call**, the id did not arrive;
+  **You can't see this call's notes**, the key did not.
+- **Frame origins:** set `AGENT_PAGE_FRAME_ANCESTORS` to the address agents open Genesys Cloud at, which depends on
+  the region (for example `https://apps.mypurecloud.com` or `https://apps.mypurecloud.ie`), exactly, with no `/` at the
+  end, then restart. Without it the browser refuses to show the page in the tab.
+- **Iframe sandbox:** must include at least `allow-scripts` and `allow-same-origin`. Without `allow-same-origin` the
+  page cannot reach the gateway and keeps saying **Reconnecting**.
+- **Audio:** the AudioHook Monitor integration must be active for the queue the call goes to; otherwise the page waits
+  for a call that never comes.
+- **The key is in the widget's settings**, so every agent with the widget has it and can read any call the gateway
+  holds. Fine for a trial; Genesys sign-in must replace it before real use.
 
 Limits, for now:
 
@@ -255,7 +320,7 @@ suite against the deployed gateway (build guide, section 7.1).
 | `src/server.ts`                 | HTTP server, WebSocket route, health check                                             |
 | `src/verify.ts`                 | Signature check and time window                                                        |
 | `src/session.ts`                | Per-call wiring: organization check, media, transcription, record                      |
-| `src/transcribe/`               | Live transcription: audio conversion, turn detection, OpenAI streams, one call         |
+| `src/transcribe/`               | Live transcription: audio conversion, turn detection, OpenAI or a streaming service    |
 | `src/calls.ts`, `src/notes.ts`  | What the page shows per call; the notes from OpenAI                                    |
 | `src/agentpage.ts`, `web/`      | The agent's page and its API                                                           |
 | `src/connections.ts`            | Connection list (file or AWS Secrets Manager)                                          |

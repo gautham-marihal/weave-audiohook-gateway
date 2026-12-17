@@ -37,7 +37,7 @@ services:
     # Only the front door on this server can reach it. For a load balancer on another machine, use '8080:8080'.
     ports:
       - '127.0.0.1:${GATEWAY_PORT:-8080}:8080'
-    # Open calls get SHUTDOWN_GRACE_SECONDS (25) plus up to 10 s for the last transcript words before the container
-    # is stopped
-    stop_grace_period: 45s
+    # Open calls get SHUTDOWN_GRACE_SECONDS (25), then up to 15 s to close and up to 12 s more for the last records
+    # before the container is stopped
+    stop_grace_period: 60s
     restart: unless-stopped

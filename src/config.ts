@@ -3,6 +3,7 @@
 // the connection list must be given, and transcription is off until an OpenAI API key is set.
 
 import type { NotesSettings } from './notes';
+import type { SttStreamSettings } from './transcribe/stream';
 import type { TranscriptionSettings } from './transcribe/call';
 
 export type ConnectionsSource = { kind: 'file'; path: string } | { kind: 'aws-secrets-manager'; secretId: string; refreshSeconds: number };
@@ -121,7 +122,13 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     const recordsFile = text('RECORDS_FILE') ?? null;
     const shutdownGraceSeconds = intIn(problems, 'SHUTDOWN_GRACE_SECONDS', env['SHUTDOWN_GRACE_SECONDS'], 25, 0, 3600);
 
-    // Transcription: on only with an API key; the other settings are checked either way
+    // Transcription: with a streaming speech-to-text service when STT_STREAM_URL is set, otherwise with OpenAI when its
+    // key is set; the other settings are checked either way
+    const sttUrl = text('STT_STREAM_URL');
+    if (sttUrl !== undefined && (!isAllowedUrl(sttUrl, 'wss:') || !URL.canParse(sttUrl))) {
+        problems.push('STT_STREAM_URL must be a wss:// address (ws:// is allowed only to this machine)');
+    }
+    const stream: SttStreamSettings | null = sttUrl ? { url: sttUrl, model: text('STT_MODEL') ?? null } : null;
     const apiKey = text('OPENAI_API_KEY');
     const url = text('OPENAI_REALTIME_URL') ?? OPENAI_TRANSCRIPTION_URL;
     if (!isAllowedUrl(url, 'wss:')) problems.push('OPENAI_REALTIME_URL must be a wss:// address (ws:// is allowed only to this machine)');
@@ -136,9 +143,12 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
             `TRANSCRIPTION_LANGUAGES must be language codes such as en or es, separated by commas (not ${badLanguages.join(', ')})`,
         );
     }
-    const transcription: TranscriptionSettings | null = apiKey
-        ? { openai: { url, apiKey, model }, languages: [...new Set(languages)], finishTimeoutMs: FINISH_TIMEOUT_MS }
-        : null;
+    const common = { languages: [...new Set(languages)], finishTimeoutMs: FINISH_TIMEOUT_MS };
+    const transcription: TranscriptionSettings | null = stream
+        ? { stream, ...common }
+        : apiKey
+          ? { openai: { url, apiKey, model }, ...common }
+          : null;
     const transcriptsFile = text('TRANSCRIPTS_FILE') ?? null;
 
     // Notes use the same key
@@ -151,7 +161,7 @@ export const loadConfig = (env: NodeJS.ProcessEnv = process.env): Config => {
     // The agent's page: off without its key
     const pageKey = text('AGENT_PAGE_KEY');
     if (pageKey !== undefined && pageKey.length < MIN_PAGE_KEY_LENGTH) {
-        problems.push(`AGENT_PAGE_KEY must be at least ${MIN_PAGE_KEY_LENGTH} characters (make one with: openssl rand -base64 32)`);
+        problems.push(`AGENT_PAGE_KEY must be at least ${MIN_PAGE_KEY_LENGTH} characters (make one with: openssl rand -hex 32)`);
     }
     const frameAncestors = (text('AGENT_PAGE_FRAME_ANCESTORS') ?? '').split(/\s+/).filter(Boolean);
     const badOrigins = frameAncestors.filter((o) => !isOrigin(o));

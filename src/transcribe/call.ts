@@ -1,5 +1,6 @@
-// Transcribes one call: one OpenAI stream per speaker the connection listens to (external = the customer,
-// internal = the agent), each with its own pause detector.
+// Transcribes one call: one stream per speaker the connection listens to (external = the customer, internal = the
+// agent). With OpenAI each speaker has its own pause detector and only turns are sent; with a streaming speech-to-text
+// service the speaker's audio goes as it is and the service finds the sentences.
 //
 // Line times are call times in seconds: audio received plus audio Genesys skipped (pauses for secure steps and
 // discarded audio). After a pause or a gap the clock is set from Genesys's own position, so times stay exact.
@@ -10,7 +11,8 @@ import type { Speakers } from '../connections';
 import { CHANNELS_FOR } from '../media';
 import { durationSeconds } from '../record';
 import { OPENAI_RATE, Resampler } from './audio';
-import { TranscriptionStream, type LostReason, type OpenAISettings, type StreamLog } from './openai';
+import { TranscriptionStream, type LostReason, type OpenAISettings, type StreamEvent, type StreamLog } from './openai';
+import { SttStream, type SttStreamSettings } from './stream';
 import { DEFAULT_TURNS, TurnGate, type TurnAction, type TurnSettings } from './turns';
 
 export type Speaker = 'customer' | 'agent';
@@ -38,8 +40,10 @@ export type TranscriptEvent = CallIds & TranscriptBody;
 
 export type TranscriptSink = (event: TranscriptEvent) => void;
 
+// Exactly one engine: OpenAI's realtime transcription, or a streaming speech-to-text service
 export type TranscriptionSettings = {
-    openai: OpenAISettings;
+    openai?: OpenAISettings;
+    stream?: SttStreamSettings;
     // Languages for every call. Empty: use the call's language from Genesys, if it gives one.
     languages: readonly string[];
     // How long to wait for the last words after the call ends
@@ -67,7 +71,9 @@ type Channel = {
     speaker: Speaker;
     resampler: Resampler;
     gate: TurnGate;
-    stream: TranscriptionStream;
+    // OpenAI, fed turns; or the streaming service, fed all the audio
+    stream: TranscriptionStream | null;
+    live: SttStream | null;
     // Resampled audio not yet a whole window, and the call time of its first sample
     carry: Int16Array;
     carryAt: number;
@@ -110,26 +116,35 @@ export class CallTranscriber {
                     gate: new TurnGate(turns),
                     carry: new Int16Array(0),
                     carryAt: 0,
-                    stream: new TranscriptionStream({
-                        settings: opts.settings.openai,
-                        languages: this.languages,
-                        linePrefix: speaker,
-                        log: opts.log,
-                        retryDelaysMs: opts.retryDelaysMs,
-                        onEvent: (e) =>
-                            e.kind === 'lost'
-                                ? this.emit({ kind: 'lost', lineId: e.lineId, speaker, at: e.at, reason: e.reason })
-                                : this.emit({ kind: 'line', lineId: e.lineId, speaker, at: e.at, text: e.text, final: e.kind === 'final' }),
-                    }),
+                    ...this.streamFor(speaker),
                 };
             });
         this.emit({ kind: 'started', at: 0, speakers: this.channels.map((ch) => ch.speaker) });
+    }
+
+    private streamFor(speaker: Speaker): { stream: TranscriptionStream | null; live: SttStream | null } {
+        const onEvent = (e: StreamEvent) =>
+            e.kind === 'lost'
+                ? this.emit({ kind: 'lost', lineId: e.lineId, speaker, at: e.at, reason: e.reason })
+                : this.emit({ kind: 'line', lineId: e.lineId, speaker, at: e.at, text: e.text, final: e.kind === 'final' });
+        const common = { languages: this.languages, linePrefix: speaker, log: this.opts.log, onEvent };
+        const { stream, openai } = this.opts.settings;
+        if (stream) {
+            const live = new SttStream({ ...common, settings: stream, rate: this.opts.media.rate, retryDelaysMs: this.opts.retryDelaysMs });
+            return { stream: null, live };
+        }
+        if (!openai) throw new Error('transcription settings name no engine');
+        return { stream: new TranscriptionStream({ ...common, settings: openai, retryDelaysMs: this.opts.retryDelaysMs }), live: null };
     }
 
     audio(frame: MediaDataFrame): void {
         if (this.finished) return;
         const start = this.clock;
         for (const ch of this.channels) {
+            if (ch.live) {
+                ch.live.audio(frame.getChannelView(ch.channel, 'L16').data, start);
+                continue;
+            }
             const samples = ch.resampler.push(frame.getChannelView(ch.channel, 'L16').data);
             if (ch.carry.length === 0) ch.carryAt = start;
             let all = samples;
@@ -174,7 +189,10 @@ export class CallTranscriber {
 
     private async finishNow(): Promise<TranscriptionSummary> {
         this.breakTurns();
-        const summaries = await Promise.all(this.channels.map((ch) => ch.stream.finish(this.opts.settings.finishTimeoutMs)));
+        const timeoutMs = this.opts.settings.finishTimeoutMs;
+        const summaries = await Promise.all(
+            this.channels.map((ch) => (ch.live ? ch.live.finish(timeoutMs) : ch.stream ? ch.stream.finish(timeoutMs) : null)),
+        ).then((all) => all.filter((s) => s !== null));
         this.emit({ kind: 'ended', at: this.clock });
 
         const total = (key: 'turns' | 'lines' | 'lostTurns') => summaries.reduce((n, s) => n + s[key], 0);
@@ -204,6 +222,7 @@ export class CallTranscriber {
     }
 
     private apply(ch: Channel, actions: TurnAction[]): void {
+        if (!ch.stream) return;
         for (const a of actions) {
             if (a.kind === 'start') ch.stream.turnStart(a.at);
             else if (a.kind === 'audio') ch.stream.audio(a.samples);

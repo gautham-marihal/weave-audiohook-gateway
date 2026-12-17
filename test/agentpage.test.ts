@@ -24,7 +24,7 @@ beforeAll(async () => {
     gateway = await buildServer({
         store: storeOf(),
         emit: () => {},
-        agentPage: { settings: { key, frameAncestors: [frameAncestor] }, calls, transcriptionOn: true },
+        agentPage: { settings: { key, frameAncestors: [frameAncestor] }, calls, transcriptionOn: true, notesOn: true },
         logger: false,
     });
     await gateway.app.listen({ host: '127.0.0.1', port: 0 });
@@ -84,7 +84,7 @@ describe('agent page', () => {
         expect((await gateway.app.inject({ method: 'GET', url: `${CALLS_PATH}/not-a-call`, headers: auth })).statusCode).toBe(400);
         const ok = await gateway.app.inject({ method: 'GET', url: `${CALLS_PATH}/${id}`, headers: auth });
         expect(ok.statusCode).toBe(200);
-        expect(ok.json()).toEqual({ transcription: 'on', call: null });
+        expect(ok.json()).toEqual({ transcription: 'on', notes: 'on', call: null });
     });
 
     test('the call as it is now', async () => {
@@ -121,7 +121,7 @@ describe('agent page', () => {
         s({ kind: 'ended', at: 30 });
 
         const events = await stream;
-        expect(events[0]).toMatchObject({ type: 'snapshot', data: { transcription: 'on', call: null } });
+        expect(events[0]).toMatchObject({ type: 'snapshot', data: { transcription: 'on', notes: 'on', call: null } });
         expect(typeof (events[0]?.data as { now: number }).now).toBe('number');
         expect(events.slice(1).map((e) => e.type)).toEqual([
             'state',
@@ -180,7 +180,7 @@ describe('agent page while stopping', () => {
         const own = await buildServer({
             store: storeOf(),
             emit: () => {},
-            agentPage: { settings: { key, frameAncestors: [] }, calls, transcriptionOn: true },
+            agentPage: { settings: { key, frameAncestors: [] }, calls, transcriptionOn: true, notesOn: true },
             logger: false,
         });
         await own.app.listen({ host: '127.0.0.1', port: 0 });
@@ -209,13 +209,13 @@ describe('agent page off', () => {
         const solo = await buildServer({
             store: storeOf(),
             emit: () => {},
-            agentPage: { settings: { key, frameAncestors: [] }, calls, transcriptionOn: false },
+            agentPage: { settings: { key, frameAncestors: [] }, calls, transcriptionOn: false, notesOn: false },
             logger: false,
         });
         const res = await solo.app.inject({ method: 'GET', url: PAGE_PATH });
         expect(String(res.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
         const call = await solo.app.inject({ method: 'GET', url: `${CALLS_PATH}/${randomUUID()}`, headers: auth });
-        expect(call.json()).toEqual({ transcription: 'off', call: null });
+        expect(call.json()).toEqual({ transcription: 'off', notes: 'off', call: null });
         await solo.app.close();
     });
 });

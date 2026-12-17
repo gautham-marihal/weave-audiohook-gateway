@@ -107,7 +107,7 @@ describe('call store', () => {
         ]);
     });
 
-    test('a call with nothing said, or with notes off, gets no notes', () => {
+    test('a call with nothing said gets no notes, and with notes off says so', () => {
         const a = setup(async () => notes);
         const only = a.session();
         only({ kind: 'started', at: 0, speakers: ['customer'] });
@@ -119,7 +119,7 @@ describe('call store', () => {
         s({ kind: 'started', at: 0, speakers: ['customer'] });
         s({ kind: 'line', lineId: '0', speaker: 'customer', at: 1, text: 'Hello', final: true });
         s({ kind: 'ended', at: 3 });
-        expect(b.store.view(b.conversationId)?.notes).toEqual({ status: 'none' });
+        expect(b.store.view(b.conversationId)?.notes).toEqual({ status: 'off' });
     });
 
     test('failed notes say why, can be written again, and are logged without content', async () => {
@@ -157,6 +157,55 @@ describe('call store', () => {
         expect(store.view(conversationId)?.lines.map((l) => l.text)).toEqual(['A', 'B']);
         second({ kind: 'ended', at: 6 });
         expect(store.view(conversationId)?.status).toBe('ended');
+    });
+
+    test("a later session's times continue the call's timeline, and the call is paused while any session is", () => {
+        vi.useFakeTimers({ now: 1_000_000 });
+        const { store, conversationId, session } = setup(async () => notes);
+        const first = session();
+        const second = session();
+        first({ kind: 'started', at: 0, speakers: ['customer', 'agent'] });
+        first({ kind: 'line', lineId: '0', speaker: 'customer', at: 1, text: 'first', final: true });
+        first({ kind: 'paused', at: 2 });
+        vi.setSystemTime(1_000_000 + 300_000);
+        // Genesys opened a second session 5 minutes in; its own clock starts at 0
+        second({ kind: 'started', at: 0, speakers: ['customer', 'agent'] });
+        second({ kind: 'line', lineId: '0', speaker: 'agent', at: 0.5, text: 'second', final: true });
+        const view = store.view(conversationId)!;
+        expect(view.lines.map((l) => [l.text, l.at])).toEqual([
+            ['first', 1],
+            ['second', 300.5],
+        ]);
+        expect(view.paused).toBe(true);
+        first({ kind: 'ended', at: 3 });
+        expect(store.view(conversationId)?.paused).toBe(false);
+        second({ kind: 'ended', at: 10 });
+        expect(store.view(conversationId)).toMatchObject({ status: 'ended', at: 310 });
+    });
+
+    test('notes started for an earlier end never replace newer ones', async () => {
+        const answers: ((n: Notes) => void)[] = [];
+        const { store, conversationId, session } = setup(() => new Promise<Notes>((resolve) => answers.push(resolve)));
+        const first = session();
+        first({ kind: 'started', at: 0, speakers: ['customer'] });
+        first({ kind: 'line', lineId: '0', speaker: 'customer', at: 1, text: 'first', final: true });
+        first({ kind: 'ended', at: 2 });
+        const second = session();
+        second({ kind: 'started', at: 0, speakers: ['customer'] });
+        second({ kind: 'line', lineId: '0', speaker: 'customer', at: 1, text: 'second', final: true });
+        second({ kind: 'ended', at: 2 });
+        answers[1]?.({ ...notes, headline: 'newer' });
+        await settle();
+        answers[0]?.({ ...notes, headline: 'older' });
+        await settle();
+        expect(store.view(conversationId)?.notes).toMatchObject({ status: 'ready', notes: { headline: 'newer' } });
+    });
+
+    test('a conversation id in capitals finds the same call', () => {
+        const store = new CallStore({ retentionMs: 60_000, log: quiet });
+        const id = randomUUID();
+        store.add({ sessionId: randomUUID(), conversationId: id.toUpperCase(), kind: 'started', at: 0, speakers: ['customer'] });
+        expect(store.view(id)?.conversationId).toBe(id);
     });
 
     test('an ended call is forgotten after the retention time', () => {

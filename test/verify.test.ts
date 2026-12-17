@@ -60,6 +60,16 @@ describe('verifyRequest', () => {
         expect(out).toMatchObject({ ok: false, code: 'UNSIGNED' });
     });
 
+    test('refuses a malformed signature instead of throwing', async () => {
+        // A signature that is not 32 bytes long made Genesys's verifier throw
+        for (const key of [conn.apiKey, 'an-unknown-key-of-a-plausible-length-0000000']) {
+            const headers = signedHeaders({ apiKey: key, clientSecret: conn.clientSecret });
+            headers['signature'] = 'sig1=:AAAA:';
+            const out = await verifyRequest({ headers, url: PATH }, { store, now });
+            expect(out).toMatchObject({ ok: false, code: 'INVALID' });
+        }
+    });
+
     test('refuses a nonce shorter than 22 characters', async () => {
         const headers = signedHeaders({ apiKey: conn.apiKey, clientSecret: conn.clientSecret, nonce: 'short-nonce' });
         const out = await verifyRequest({ headers, url: PATH }, { store, now });

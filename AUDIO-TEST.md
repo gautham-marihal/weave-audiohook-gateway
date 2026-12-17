@@ -103,7 +103,7 @@ the code). Use one.
    Use `HOST=0.0.0.0` instead if the front door runs on another machine. Keep it running (tmux, systemd or similar).
 
    Either way, the log must include `"msg":"connections loaded"` with `"connections":1` and `transcription off:
-OPENAI_API_KEY is not set`.
+neither STT_STREAM_URL nor OPENAI_API_KEY is set`.
 
 4. **Check the front door from outside**, for example from your laptop:
 

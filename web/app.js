@@ -9,15 +9,27 @@
 
 (() => {
     const params = new URLSearchParams(location.search);
-    const hash = new URLSearchParams(location.hash.slice(1));
     const conversationId = (params.get('conversation') || params.get('conversationId') || '').trim().toLowerCase();
-    const key = hash.get('key') || '';
-    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    // Read as written: URLSearchParams would turn a "+" in a base64 key into a space, and the key would be refused
+    const readKey = () => {
+        const found = /(?:^|&)key=([^&]*)/.exec(location.hash.slice(1));
+        if (!found) return '';
+        try {
+            return decodeURIComponent(found[1]);
+        } catch {
+            return found[1];
+        }
+    };
+    const key = readKey();
+    // The gateway's own rule, so an id it would refuse is caught here instead of reconnecting forever
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     const RETRY_MS = [1000, 2000, 4000, 8000, 15000];
 
     const state = {
         connection: 'connecting', // connecting | open | reconnecting | denied | no-call
         transcription: 'on',
+        // Whether this gateway writes notes; without them the page is the transcript only
+        notesOn: false,
         call: null,
         lines: new Map(),
         offsetMs: 0,
@@ -158,6 +170,7 @@
         const tabs = $('tabs');
         tabs.hidden = !call;
         $('tab-transcript').setAttribute('aria-selected', String(state.tab === 'transcript'));
+        $('tab-notes').hidden = !state.notesOn;
         $('tab-notes').setAttribute('aria-selected', String(state.tab === 'notes'));
         $('line-count').textContent = call ? String(finalLines().length) : '';
         $('notes-hint').textContent = call && call.status === 'live' ? '· after the call' : '';
@@ -532,7 +545,8 @@
             foot.replaceChildren();
             return;
         }
-        if (call.status === 'live') {
+        // Without notes there is nothing to copy, during the call or after it
+        if (call.status === 'live' || !state.notesOn) {
             foot.replaceChildren(
                 h(
                     'div',
@@ -611,6 +625,8 @@
         renderNotes();
         try {
             await api('/notes', { method: 'POST' });
+        } catch {
+            // Not reached: the notes stay failed and Try again comes back
         } finally {
             state.retrying = false;
             render();
@@ -673,12 +689,14 @@
 
     const applySnapshot = (data) => {
         state.transcription = data.transcription;
+        state.notesOn = data.notes === 'on';
+        if (!state.notesOn) state.tab = 'transcript';
         state.offsetMs = data.now - Date.now();
         state.call = data.call;
         state.lines = new Map((data.call ? data.call.lines : []).map((l) => [l.id, l]));
         if (state.call && state.call.status === 'ended' && !state.switchedToNotes) {
             state.switchedToNotes = true;
-            state.tab = 'notes';
+            if (state.notesOn) state.tab = 'notes';
         }
     };
 
@@ -705,10 +723,12 @@
             const wasLive = call.status === 'live';
             Object.assign(call, { status: data.status, at: data.at, paused: data.paused, speakers: data.speakers });
             if (data.status === 'live' && !wasLive) {
-                // A new session of the same call
+                // A new session of the same call: its notes will be new too
                 state.switchedToNotes = false;
+                state.done = new Set();
+                state.feedback = null;
             }
-            if (data.status === 'ended' && !state.switchedToNotes) {
+            if (data.status === 'ended' && !state.switchedToNotes && state.notesOn) {
                 state.switchedToNotes = true;
                 state.tab = 'notes';
                 state.mark = null;

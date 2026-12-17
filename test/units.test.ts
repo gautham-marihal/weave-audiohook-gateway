@@ -72,7 +72,25 @@ describe('loadConfig', () => {
         expect(() => loadConfig({ ...base, OPENAI_REALTIME_URL: 'ws://example.com/x' })).toThrow(/OPENAI_REALTIME_URL/);
         expect(() => loadConfig({ ...base, OPENAI_REALTIME_URL: 'not a url' })).toThrow(/OPENAI_REALTIME_URL/);
         const local = loadConfig({ ...base, OPENAI_API_KEY: 'k', OPENAI_REALTIME_URL: 'ws://127.0.0.1:9000/v1/realtime' });
-        expect(local.transcription?.openai.url).toBe('ws://127.0.0.1:9000/v1/realtime');
+        expect(local.transcription?.openai?.url).toBe('ws://127.0.0.1:9000/v1/realtime');
+    });
+
+    test('a streaming speech-to-text service is used when set, ahead of OpenAI, over wss:// or to this machine', () => {
+        const stt = 'wss://stt.example.com/stt/api/v1/streams/audio';
+        expect(loadConfig({ ...base, STT_STREAM_URL: stt, TRANSCRIPTION_LANGUAGES: 'en' }).transcription).toEqual({
+            stream: { url: stt, model: null },
+            languages: ['en'],
+            finishTimeoutMs: 10000,
+        });
+        const both = loadConfig({ ...base, STT_STREAM_URL: stt, STT_MODEL: 'whisper', OPENAI_API_KEY: 'k' });
+        expect(both.transcription?.stream?.model).toBe('whisper');
+        expect(both.transcription?.openai).toBeUndefined();
+        expect(() => loadConfig({ ...base, STT_STREAM_URL: 'ws://stt.example.com/x' })).toThrow(/STT_STREAM_URL/);
+        expect(() => loadConfig({ ...base, STT_STREAM_URL: 'https://stt.example.com/x' })).toThrow(/STT_STREAM_URL/);
+        expect(() => loadConfig({ ...base, STT_STREAM_URL: 'not a url' })).toThrow(/STT_STREAM_URL/);
+        expect(loadConfig({ ...base, STT_STREAM_URL: 'ws://localhost:9002/stt' }).transcription?.stream?.url).toBe(
+            'ws://localhost:9002/stt',
+        );
     });
 
     test('notes use the same key, with documented defaults', () => {

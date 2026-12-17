@@ -2,8 +2,9 @@
 // ends. Kept in this process's memory only, for CALL_RETENTION_MINUTES after the call ends, then forgotten.
 //
 // A call is a Genesys conversation. It can have more than one AudioHook session (each has its own line ids, so lines
-// are keyed by session). The call is live while any of its sessions is open; when the last one ends, the notes are
-// written. Pages subscribe by conversation id, before or after the call starts, and get every change as an update.
+// are keyed by session). Each session counts time from its own start, so its times are moved onto the call's timeline:
+// seconds since the call's first session started. The call is live while any of its sessions is open; when the last
+// one ends, the notes are written. Pages subscribe by conversation id, before or after the call starts, and get every change as an update.
 //
 // Note: with more than one gateway instance, a page must reach the instance that has the call (single instance or
 // sticky routing) until the store is shared.
@@ -27,7 +28,9 @@ export type NotesState =
     | { status: 'ready'; notes: Notes }
     | { status: 'failed'; problem: string }
     // Nothing was said that could be transcribed
-    | { status: 'none' };
+    | { status: 'none' }
+    // This gateway writes no notes (no notes engine set up)
+    | { status: 'off' };
 
 export type CallView = {
     conversationId: string;
@@ -63,6 +66,11 @@ type Call = {
     view: CallView;
     lines: Map<string, CallLine>;
     openSessions: Set<string>;
+    pausedSessions: Set<string>;
+    // Seconds from the call's start to each session's start
+    offsets: Map<string, number>;
+    // Bumped whenever the notes are started or the call starts again, so a late answer for older notes is dropped
+    notesRun: number;
     forget: NodeJS.Timeout | null;
 };
 
@@ -80,13 +88,19 @@ export class CallStore {
 
     // The transcript sink: every event of every call comes through here
     readonly add = (event: TranscriptEvent): void => {
-        const call = this.callFor(event.conversationId);
+        const call = this.callFor(event.conversationId.toLowerCase());
         const v = call.view;
         const key = (lineId: string) => `${event.sessionId}/${lineId}`;
+        if (event.kind === 'started' && !call.offsets.has(event.sessionId)) {
+            call.offsets.set(event.sessionId, Math.round(Date.now() - v.startedAtMs) / 1000);
+        }
+        const offset = call.offsets.get(event.sessionId) ?? 0;
+        const at = Math.round((event.at + offset) * 1000) / 1000;
         switch (event.kind) {
             case 'started':
                 if (call.forget) clearTimeout(call.forget);
                 call.forget = null;
+                call.notesRun += 1;
                 call.openSessions.add(event.sessionId);
                 v.status = 'live';
                 v.notes = { status: 'waiting' };
@@ -100,7 +114,7 @@ export class CallStore {
                     if (call.lines.delete(id)) this.send(v.conversationId, { type: 'unline', id });
                     return;
                 }
-                const line: CallLine = { id, speaker: event.speaker, at: event.at, text: event.text, final: event.final };
+                const line: CallLine = { id, speaker: event.speaker, at, text: event.text, final: event.final };
                 call.lines.set(id, line);
                 this.send(v.conversationId, { type: 'line', line });
                 return;
@@ -108,28 +122,35 @@ export class CallStore {
             case 'lost': {
                 const id = key(event.lineId);
                 if (call.lines.delete(id)) this.send(v.conversationId, { type: 'unline', id });
-                this.mark(call, { kind: 'lost', at: event.at, speaker: event.speaker });
+                this.mark(call, { kind: 'lost', at, speaker: event.speaker });
                 return;
             }
+            // Paused while any session is paused
             case 'paused':
+                call.pausedSessions.add(event.sessionId);
                 v.paused = true;
-                v.at = Math.max(v.at, event.at);
-                this.mark(call, { kind: 'paused', at: event.at });
+                v.at = Math.max(v.at, at);
+                this.mark(call, { kind: 'paused', at });
                 this.state(call);
                 return;
             case 'resumed':
-                v.paused = false;
-                v.at = Math.max(v.at, event.at + event.skippedSeconds);
-                this.mark(call, { kind: 'resumed', at: event.at, skippedSeconds: event.skippedSeconds });
+                call.pausedSessions.delete(event.sessionId);
+                v.paused = call.pausedSessions.size > 0;
+                v.at = Math.max(v.at, at + event.skippedSeconds);
+                this.mark(call, { kind: 'resumed', at, skippedSeconds: event.skippedSeconds });
                 this.state(call);
                 return;
             case 'gap':
-                v.at = Math.max(v.at, event.at + event.seconds);
-                this.mark(call, { kind: 'gap', at: event.at, seconds: event.seconds });
+                v.at = Math.max(v.at, at + event.seconds);
+                this.mark(call, { kind: 'gap', at, seconds: event.seconds });
                 return;
             case 'ended':
-                v.at = Math.max(v.at, event.at);
+                v.at = Math.max(v.at, at);
                 call.openSessions.delete(event.sessionId);
+                if (call.pausedSessions.delete(event.sessionId)) {
+                    v.paused = call.pausedSessions.size > 0;
+                    this.state(call);
+                }
                 if (call.openSessions.size > 0) return;
                 v.status = 'ended';
                 v.paused = false;
@@ -183,6 +204,9 @@ export class CallStore {
                 },
                 lines: new Map(),
                 openSessions: new Set(),
+                pausedSessions: new Set(),
+                offsets: new Map(),
+                notesRun: 0,
                 forget: null,
             };
             this.calls.set(conversationId, call);
@@ -194,14 +218,22 @@ export class CallStore {
         const v = call.view;
         const lines = [...call.lines.values()].filter((l) => l.final && l.text).sort(byTime);
         const write = this.opts.writeNotes;
-        if (!lines.length || !write) {
+        if (!write) {
+            this.setNotes(call, { status: 'off' });
+            return;
+        }
+        if (!lines.length) {
             this.setNotes(call, { status: 'none' });
             return;
         }
         this.setNotes(call, { status: 'writing' });
+        const run = ++call.notesRun;
         write(lines.map(({ id, speaker, at, text }) => ({ id, speaker, at, text })))
-            .then((notes) => this.setNotes(call, { status: 'ready', notes }))
+            .then((notes) => {
+                if (run === call.notesRun) this.setNotes(call, { status: 'ready', notes });
+            })
             .catch((err: unknown) => {
+                if (run !== call.notesRun) return;
                 const message = err instanceof Error ? err.message : 'The notes could not be written';
                 const detail = err && typeof err === 'object' && 'detail' in err ? String((err as { detail: unknown }).detail) : undefined;
                 this.opts.log.warn({ conversationId: v.conversationId, problem: message, detail }, 'notes could not be written');

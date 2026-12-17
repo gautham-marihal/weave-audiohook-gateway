@@ -19,6 +19,8 @@ import { holdFailure, verifyRequest, type VerifyOutcome } from './verify';
 
 export const AUDIOHOOK_PATH = '/api/v1/audiohook/ws';
 export const HEALTH_PATH = '/health/check';
+// How long a refused client has to close after the "disconnect" before the gateway closes the connection itself
+const REFUSED_CLOSE_MS = 5000;
 
 export type ServerDeps = {
     store: ConnectionStore;
@@ -33,6 +35,7 @@ export type ServerDeps = {
     // Injectable for tests
     now?: () => number;
     minFailureMs?: number;
+    refusedCloseMs?: number;
 };
 
 export type Gateway = {
@@ -81,10 +84,16 @@ export const buildServer = async (deps: ServerDeps): Promise<Gateway> => {
         const verification: Promise<VerifyOutcome> = verifyRequest(
             { headers: request.headers, url: request.url },
             { store: deps.store, now: deps.now },
-        ).then(async (outcome) => {
-            if (!outcome.ok) await holdFailure(startedAt, deps.minFailureMs);
-            return outcome;
-        });
+        )
+            // Never rejects: an unexpected error in the check is a refusal
+            .catch((err: unknown): VerifyOutcome => {
+                request.log.error({ err: err instanceof Error ? err.message : String(err) }, 'the signature check failed');
+                return { ok: false, code: 'INVALID', reason: 'the signature could not be checked', ids: {} };
+            })
+            .then(async (outcome) => {
+                if (!outcome.ok) await holdFailure(startedAt, deps.minFailureMs);
+                return outcome;
+            });
 
         const headerId = request.headers['audiohook-session-id'];
         const sessionId = typeof headerId === 'string' && isUuid(headerId) ? headerId : randomUUID();
@@ -101,6 +110,9 @@ export const buildServer = async (deps: ServerDeps): Promise<Gateway> => {
             if (!outcome.ok) {
                 log.warn({ code: outcome.code, reason: outcome.reason }, 'connection refused');
                 session.disconnect('unauthorized');
+                // A client that ignores the refusal is not left holding the connection
+                const close = setTimeout(() => socket.terminate(), deps.refusedCloseMs ?? REFUSED_CLOSE_MS);
+                socket.once('close', () => clearTimeout(close));
             }
         });
     });

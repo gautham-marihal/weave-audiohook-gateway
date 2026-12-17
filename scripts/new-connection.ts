@@ -34,7 +34,10 @@ if (!isConnectionName(name)) fail('--name must be 1 to 128 characters, without l
 const speakers = values.speakers ?? 'both';
 if (!(SPEAKERS as readonly string[]).includes(speakers)) fail(`--speakers must be one of ${SPEAKERS.join(', ')}`);
 
-const apiKey = randomBytes(32).toString('base64url');
+// Never starting with "-", which command-line tools (test-client included) would read as an option
+let apiKey: string;
+do apiKey = randomBytes(32).toString('base64url');
+while (apiKey.startsWith('-'));
 const clientSecret = randomBytes(32).toString('base64');
 const entry = {
     id: `conn-${randomUUID()}`,

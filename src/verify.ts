@@ -68,7 +68,9 @@ export const verifyRequest = async (
     const connection = store.findByApiKey(apiKey);
 
     let created: number | undefined;
-    const result = await verifySignature({
+    // The verifier throws on some malformed signatures (for example one that is not 32 bytes long); that is a refusal,
+    // never an error that could stop the process
+    const result: { code: string; reason?: string } = await verifySignature({
         headerFields: headers,
         requiredComponents: [...REQUIRED_COMPONENTS],
         // The age limit is applied below; passing none here keeps the verifier's own 3-second skew from shortening it
@@ -86,7 +88,7 @@ export const verifyRequest = async (
                 ? { code: 'GOODKEY', key: connection.clientSecret }
                 : { code: 'BADKEY', key: new Uint8Array(randomBytes(32)) };
         },
-    });
+    }).catch(() => ({ code: 'INVALID', reason: 'malformed signature' }));
 
     if (result.code !== 'VERIFIED') return fail(result.code, result.reason ?? result.code, ids);
     if (!connection) return fail('FAILED', 'unknown API key', ids);

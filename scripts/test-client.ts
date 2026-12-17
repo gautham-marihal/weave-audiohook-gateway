@@ -3,7 +3,10 @@
 //
 //   npm run test-client -- --uri ws://localhost:8080/api/v1/audiohook/ws --api-key <key> --client-secret <secret>
 //                          [--org <Genesys organization id>] [--seconds 5] [--language en-US]
-//                          [--conversation <conversation id>]
+//                          [--conversation <conversation id>] [--wav <file>]
+//
+// --wav plays a recording instead of the tone, for the whole file (8 kHz 16-bit PCM; stereo = customer left, agent
+// right; mono = customer only), so real words can be transcribed.
 //
 // It prints the conversation id first, so the agent's page can be opened for this call:
 //   /agent/?conversation=<conversation id>#key=<AGENT_PAGE_KEY>
@@ -13,6 +16,7 @@ import { parseArgs } from 'util';
 import { createClientSession, isUuid, StreamDuration, type Logger } from '../src/audiohook';
 import { createClientWebSocket } from '../test/support/clientwebsocket';
 import { createToneMediaSource } from '../test/support/mediasource-tone';
+import { createWavMediaSource } from '../test/support/mediasource-wav';
 
 const { values } = parseArgs({
     options: {
@@ -25,6 +29,7 @@ const { values } = parseArgs({
         language: { type: 'string', default: 'en-US' },
         // A new one each run unless given
         conversation: { type: 'string' },
+        wav: { type: 'string' },
     },
     strict: true,
 });
@@ -67,7 +72,7 @@ logger.info(`conversation ${conversationId}`);
 
 const session = createClientSession({
     uri: need('uri'),
-    mediaSource: createToneMediaSource(StreamDuration.fromSeconds(seconds)),
+    mediaSource: values.wav ? createWavMediaSource(values.wav) : createToneMediaSource(StreamDuration.fromSeconds(seconds)),
     organizationId: values.org ?? randomUUID(),
     sessionId: randomUUID(),
     conversationId,

@@ -177,7 +177,9 @@ export class TranscriptionStream {
         this.chunk = [];
         this.chunkSamples = 0;
         if (!this.ready && this.queuedSamples + samples.length > MAX_QUEUED_SAMPLES) {
-            // Too long without a connection: give this turn up
+            // Too long without a connection: give this turn up, and clear what was already queued of it so its audio
+            // does not end up in the next turn's line
+            this.send({ type: 'input_audio_buffer.clear' });
             this.drop(turn, 'connection-lost');
             return;
         }

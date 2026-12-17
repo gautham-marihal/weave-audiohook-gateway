@@ -97,7 +97,8 @@ export const attachSession = (session: ServerSession, verification: Promise<Veri
     session.on('error', (e) => recorder?.genesysError(e.code, e.message));
 
     session.addCloseHandler((_s, closeParams) => {
-        recorder?.closing(closeParams?.reason ?? 'end');
+        // No close parameters: the connection was cut without Genesys's "close" message
+        recorder?.closing(closeParams?.reason ?? 'dropped');
         // Start collecting the last words now, without holding up "closed"
         transcribed = transcriber?.finish() ?? null;
     });

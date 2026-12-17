@@ -68,16 +68,26 @@ const main = async (): Promise<void> => {
                 transcripts?.write(event);
             },
         },
-        agentPage: config.agentPage && calls && { settings: config.agentPage, calls, transcriptionOn: !!config.transcription },
+        agentPage: config.agentPage &&
+            calls && { settings: config.agentPage, calls, transcriptionOn: !!config.transcription, notesOn: !!config.notes },
     });
     gatewayLog = gateway.app.log;
 
     gateway.app.log.info({ connections: store.size, source: config.connections.kind }, 'connections loaded');
     gateway.app.log.info(
         config.transcription
-            ? { transcription: 'on', model: config.transcription.openai.model, languages: config.transcription.languages }
+            ? {
+                  transcription: 'on',
+                  engine: config.transcription.stream ? 'stream' : 'openai',
+                  // The address's host only: a full address could carry a token
+                  host: config.transcription.stream ? new URL(config.transcription.stream.url).host : undefined,
+                  model: config.transcription.stream
+                      ? (config.transcription.stream.model ?? 'service default')
+                      : config.transcription.openai?.model,
+                  languages: config.transcription.languages,
+              }
             : { transcription: 'off' },
-        config.transcription ? 'transcription on' : 'transcription off: OPENAI_API_KEY is not set',
+        config.transcription ? 'transcription on' : 'transcription off: neither STT_STREAM_URL nor OPENAI_API_KEY is set',
     );
     gateway.app.log.info(
         config.agentPage
@@ -104,9 +114,15 @@ const main = async (): Promise<void> => {
         while (gateway.sessions.size > 0 && Date.now() < closeBy) {
             await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        await Promise.all([records?.flushed(), transcripts?.flushed()]);
         store.close();
+        // Closes any connection still open; their records are written as they close, so wait for those before the
+        // files are flushed
         await gateway.app.close();
+        const recordBy = Date.now() + 2000 + (config.transcription?.finishTimeoutMs ?? 0);
+        while (gateway.sessions.size > 0 && Date.now() < recordBy) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        await Promise.all([records?.flushed(), transcripts?.flushed()]);
         process.exit(0);
     };
     process.once('SIGTERM', () => void stop('SIGTERM'));

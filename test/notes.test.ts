@@ -205,4 +205,19 @@ describe('the Responses API answer', () => {
             })) as unknown as typeof fetch;
         await expect(writeNotes(lines, { ...settings, timeoutMs: 50 }, slow)).rejects.toThrow('OpenAI took too long to write the notes');
     });
+
+    test('an answer that takes too long to arrive is reported as too slow, not empty', async () => {
+        const slowBody = ((_url: string, init: RequestInit) =>
+            Promise.resolve({
+                ok: true,
+                status: 200,
+                json: () =>
+                    new Promise((_resolve, reject) => {
+                        init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+                    }),
+            })) as unknown as typeof fetch;
+        await expect(writeNotes(lines, { ...settings, timeoutMs: 50 }, slowBody)).rejects.toThrow(
+            'OpenAI took too long to write the notes',
+        );
+    });
 });

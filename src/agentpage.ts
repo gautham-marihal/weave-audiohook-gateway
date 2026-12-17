@@ -44,6 +44,8 @@ export type AgentPageDeps = {
     calls: CallStore;
     // Whether calls are transcribed at all, so the page can say so
     transcriptionOn: boolean;
+    // Whether notes are written when a call ends; without them the page shows the transcript only
+    notesOn: boolean;
 };
 
 export const registerAgentPage = (app: FastifyInstance, deps: AgentPageDeps): void => {
@@ -52,9 +54,13 @@ export const registerAgentPage = (app: FastifyInstance, deps: AgentPageDeps): vo
     const keyDigest = digest(deps.settings.key);
     // Open event streams. They never end on their own, so they are ended when the gateway closes; otherwise closing
     // would wait for every open page. Pages reconnect by themselves.
-    const streams = new Set<ServerResponse>();
+    // Each is ended with its keepalive and store listener stopped first, so nothing writes to an ended stream.
+    const streams = new Map<ServerResponse, () => void>();
     app.addHook('preClose', async () => {
-        for (const res of streams) res.end();
+        for (const [res, stop] of streams) {
+            stop();
+            res.end();
+        }
     });
     const frameAncestors = deps.settings.frameAncestors.length ? deps.settings.frameAncestors.join(' ') : "'none'";
     const csp = [
@@ -110,7 +116,7 @@ export const registerAgentPage = (app: FastifyInstance, deps: AgentPageDeps): vo
     app.get<{ Params: { conversationId: string } }>(`${CALLS_PATH}/:conversationId`, async (req, reply) => {
         const id = guard(req, reply);
         if (!id) return reply;
-        return { transcription: deps.transcriptionOn ? 'on' : 'off', call: deps.calls.view(id) };
+        return { transcription: deps.transcriptionOn ? 'on' : 'off', notes: deps.notesOn ? 'on' : 'off', call: deps.calls.view(id) };
     });
 
     app.get<{ Params: { conversationId: string } }>(`${CALLS_PATH}/:conversationId/events`, (req, reply) => {
@@ -128,15 +134,20 @@ export const registerAgentPage = (app: FastifyInstance, deps: AgentPageDeps): vo
             'X-Accel-Buffering': 'no',
         });
         const write = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        write('snapshot', { transcription: deps.transcriptionOn ? 'on' : 'off', now: Date.now(), call: deps.calls.view(id) });
+        write('snapshot', {
+            transcription: deps.transcriptionOn ? 'on' : 'off',
+            notes: deps.notesOn ? 'on' : 'off',
+            now: Date.now(),
+            call: deps.calls.view(id),
+        });
         const unsubscribe = deps.calls.subscribe(id, (update: CallUpdate) => write(update.type, update));
         const keepalive = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS);
-        streams.add(res);
         const stop = () => {
             clearInterval(keepalive);
             unsubscribe();
             streams.delete(res);
         };
+        streams.set(res, stop);
         req.raw.once('close', stop);
         res.once('close', stop);
     });
