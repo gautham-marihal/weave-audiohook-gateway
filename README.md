@@ -114,7 +114,28 @@ connections are one JSON document, read from the secret or file:
 
 ## Deploy
 
-Build and run the container (no secrets in the image; pass them as environment at run time):
+The images are in the private Docker Hub repository **`gtm25/weave-agent-builder`**, beside Weave Studio's:
+
+| Tag                         | For                                                                  |
+| --------------------------- | -------------------------------------------------------------------- |
+| `audiohook-gateway`         | Linux hosts (built from `Dockerfile`)                                |
+| `audiohook-gateway-windows` | Windows hosts in Windows-containers mode (from `Dockerfile.windows`) |
+
+A server needs only [`docker-compose.hub.yml`](docker-compose.hub.yml) and the read-only access token; its header
+lists the steps (sign in, pull, make a connection, start). No secrets are in the images: connections, keys and settings
+are given at run time. The images also hold `new-connection`, run as
+`node dist/scripts/new-connection.js` inside the container.
+
+To publish a new version, from this folder (needs a push login to the repository):
+
+```bash
+docker build -t gtm25/weave-agent-builder:audiohook-gateway .
+docker push gtm25/weave-agent-builder:audiohook-gateway
+docker buildx build --builder <a docker-container builder> --platform windows/amd64 --build-arg WINDOWS_VERSION=ltsc2022 \
+  -f Dockerfile.windows -t gtm25/weave-agent-builder:audiohook-gateway-windows --push .
+```
+
+To build and run it yourself instead (no secrets in the image; pass them as environment at run time):
 
 ```bash
 docker build -t weave-audiohook-gateway .
@@ -241,5 +262,5 @@ suite against the deployed gateway (build guide, section 7.1).
 | `src/media.ts`, `src/record.ts` | Media choice, session record                                                           |
 | `src/config.ts`                 | Settings                                                                               |
 | `src/audiohook/`                | Genesys's protocol library (MIT, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) |
-| `scripts/`                      | `new-connection`, `test-client`                                                        |
+| `scripts/`                      | `new-connection` (also built into the image), `test-client`                            |
 | `test/`                         | Tests; `test/audiohook/` and all of `test/support/` but `fake-openai.ts` are Genesys's |

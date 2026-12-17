@@ -3,6 +3,8 @@ dist
 coverage
 test
 scripts
+# new-connection is built into the image, so a server with only the image can make connections
+!scripts/new-connection.ts
 .git
 .github
 .env

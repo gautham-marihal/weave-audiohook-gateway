@@ -18,3 +18,6 @@ First version: the receiving part.
   Responses API (`NOTES_MODEL`, default `gpt-6-luna`, `store: false`), each pointing at its transcript line. Calls are
   kept in memory for `CALL_RETENTION_MINUTES`. One shared access key until Genesys sign-in is confirmed.
 - `test-client --conversation <id>`, and it prints the conversation id.
+- Docker images on the private Docker Hub repository `gtm25/weave-agent-builder`: `audiohook-gateway` (Linux) and
+  `audiohook-gateway-windows` (`Dockerfile.windows`, Nano Server), with `docker-compose.hub.yml` for a server that
+  only pulls. `new-connection` is built into the images.

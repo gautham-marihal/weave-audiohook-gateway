@@ -1,0 +1,43 @@
+# Weave AudioHook gateway from Docker Hub: nothing is built, the image is pulled from the private repository
+# gtm25/weave-agent-builder. For a server that has only this file, not the source code.
+#
+#   1. docker login --username gtm25        (the password is the read-only access token)
+#   2. docker compose -f docker-compose.hub.yml pull
+#   3. Make a connection (prints the Genesys values once; keep them safe):
+#        docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" gtm25/weave-agent-builder:audiohook-gateway \
+#          node dist/scripts/new-connection.js --name "<name>" --gateway-url wss://<your domain>/api/v1/audiohook/ws \
+#          --add-to /data/connections.json
+#        echo "GATEWAY_USER=$(id -u):$(id -g)" >> .env
+#      The second line makes the gateway run as you, so it can read connections.json (readable only by you).
+#   4. docker compose -f docker-compose.hub.yml up -d                     → http://127.0.0.1:8080 on the server
+#      docker compose -f docker-compose.hub.yml logs -f gateway           → the session records
+#
+# Genesys needs wss:// on your own domain with a public certificate: put your front door (Caddy, nginx or a load
+# balancer) in front of port 8080. Settings go in .env next to this file (see .env.example); OpenAI and the agent's
+# page stay off until their keys are set there.
+
+services:
+  gateway:
+    image: gtm25/weave-agent-builder:audiohook-gateway
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Fixed for the container, whatever .env says
+      HOST: 0.0.0.0
+      PORT: '8080'
+      # The connections file below. To read them from AWS Secrets Manager instead, remove this line and the volume,
+      # and set CONNECTIONS_SECRET_ID (and AWS_REGION) in .env
+      CONNECTIONS_FILE: /app/connections.json
+    # The owner of connections.json (step 3 sets it), so the gateway can read it while nobody else can
+    user: '${GATEWAY_USER:-1000:1000}'
+    volumes:
+      # Holds client secrets: keep it out of git
+      - ./connections.json:/app/connections.json:ro
+    # Only the front door on this server can reach it. For a load balancer on another machine, use '8080:8080'.
+    ports:
+      - '127.0.0.1:${GATEWAY_PORT:-8080}:8080'
+    # Open calls get SHUTDOWN_GRACE_SECONDS (25) plus up to 10 s for the last transcript words before the container
+    # is stopped
+    stop_grace_period: 45s
+    restart: unless-stopped

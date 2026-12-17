@@ -9,6 +9,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
+COPY scripts/new-connection.ts ./scripts/
 RUN npm run build && npm prune --omit=dev
 
 FROM node:${NODE_VERSION}-slim AS runtime

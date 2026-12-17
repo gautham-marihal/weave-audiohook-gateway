@@ -33,7 +33,20 @@ Genesys Cloud itself. This test is the first real check.
 
 ## Steps
 
-1. **Get the code** from the repository link you were sent, on the server:
+Steps 1 to 3 come in two ways: **with Docker** (the image from Docker Hub; nothing to build) or **with Node.js** (from
+the code). Use one.
+
+1. **Get the gateway** on the server.
+
+   With Docker: copy `docker-compose.hub.yml` from the repository into an empty folder, then sign in with the
+   read-only Docker Hub token you already use for Weave Studio, and pull:
+
+   ```bash
+   docker login --username gtm25
+   docker compose -f docker-compose.hub.yml pull
+   ```
+
+   With Node.js 22 or later: clone the repository, then
 
    ```bash
    npm ci
@@ -41,14 +54,39 @@ Genesys Cloud itself. This test is the first real check.
    ```
 
 2. **Make a connection.** This prints the Genesys settings once, including an API key and client secret, and saves
-   the connection to `connections.json`. Keep the printed output for step 6, and treat it as a password.
+   the connection to `connections.json`, readable only by you. Keep the printed output for step 6, and treat it as a
+   password.
+
+   With Docker, in the same folder:
+
+   ```bash
+   docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/data" gtm25/weave-agent-builder:audiohook-gateway \
+     node dist/scripts/new-connection.js --name "Genesys audio test" \
+     --gateway-url wss://<your domain>/api/v1/audiohook/ws --add-to /data/connections.json
+   echo "GATEWAY_USER=$(id -u):$(id -g)" >> .env
+   ```
+
+   The second line makes the gateway run as you, so it can read `connections.json`.
+
+   With Node.js:
 
    ```bash
    npm run new-connection -- --name "Genesys audio test" --gateway-url wss://<your domain>/api/v1/audiohook/ws --add-to ./connections.json
-   chmod 600 connections.json
    ```
 
-3. **Start the gateway** behind your front door. Create `.env` with only these lines (no OpenAI key):
+3. **Start the gateway** behind your front door, with no OpenAI key.
+
+   With Docker:
+
+   ```bash
+   docker compose -f docker-compose.hub.yml up -d
+   docker compose -f docker-compose.hub.yml logs -f gateway
+   ```
+
+   It listens on `127.0.0.1:8080` on the server, for a front door on the same server. For a load balancer on another
+   machine, change the `ports` line in the compose file to `'8080:8080'`. Records go to the log above.
+
+   With Node.js, create `.env` with only these lines:
 
    ```ini
    HOST=127.0.0.1
@@ -62,21 +100,10 @@ Genesys Cloud itself. This test is the first real check.
    node --env-file=.env dist/src/index.js
    ```
 
-   Use `HOST=0.0.0.0` instead if the front door runs on another machine or in a container. Keep it running (tmux,
-   systemd or similar). The log must include `"msg":"connections loaded"` with `"connections":1` and `transcription
-off: OPENAI_API_KEY is not set`.
+   Use `HOST=0.0.0.0` instead if the front door runs on another machine. Keep it running (tmux, systemd or similar).
 
-   With Docker instead (the image has not been built before, so tell us if the build fails):
-
-   ```bash
-   docker build -t weave-audiohook-gateway .
-   docker run -d --name audiohook -p 127.0.0.1:8080:8080 \
-     -v "$PWD/connections.json:/app/connections.json:ro" -e CONNECTIONS_FILE=/app/connections.json \
-     weave-audiohook-gateway
-   ```
-
-   The container runs as user id 1000, so it must be able to read the file: `sudo chown 1000 connections.json`.
-   Records then go to `docker logs audiohook` only.
+   Either way, the log must include `"msg":"connections loaded"` with `"connections":1` and `transcription off:
+OPENAI_API_KEY is not set`.
 
 4. **Check the front door from outside**, for example from your laptop:
 
@@ -118,7 +145,7 @@ off: OPENAI_API_KEY is not set`.
 
 ## What a good result looks like
 
-One `"msg":"session record"` line in the log per call, also in `out/records.jsonl`. For the test call:
+One `"msg":"session record"` line in the log per call (with Node.js, also in `out/records.jsonl`). For the test call:
 
 ```json
 {
@@ -158,7 +185,7 @@ One `"msg":"session record"` line in the log per call, also in `out/records.json
 
 - The `session record` lines of the test call and of any refused attempts, and any warning or error lines. They hold
   ids, counts and reasons; no audio, no words and no keys.
-- Which front door you used, and whether the Docker build worked if you tried it.
+- Which front door you used, and whether you ran it with Docker or Node.js.
 - Do not send `connections.json` or the output of step 2.
 
 ## After this test

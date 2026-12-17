@@ -1,0 +1,45 @@
+# Weave AudioHook gateway for Windows containers: the same app as Dockerfile, on Nano Server (Windows' smallest image)
+# with only node.exe added. For a Windows host running Docker in Windows-containers mode (Windows Server, or Windows 11
+# Pro/Enterprise); everywhere else the Linux image is smaller and simpler.
+# Built on a Linux engine with buildx, because the Windows part only copies files in:
+#   docker buildx build --builder <a docker-container builder> --platform windows/amd64 -f Dockerfile.windows .
+# Build arguments: WINDOWS_VERSION (ltsc2022, or ltsc2025 for Windows Server 2025), NODE_VERSION.
+# The runtime dependencies are plain JavaScript (no native modules), so the ones installed on Linux run on Windows.
+# No keys, secrets or connection lists are ever copied into the image: they come from the environment at run time.
+
+ARG WINDOWS_VERSION=ltsc2022
+
+# the app, built on Linux exactly as for the Linux image
+FROM --platform=$BUILDPLATFORM node:24-slim AS build
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+COPY scripts/new-connection.ts ./scripts/
+RUN npm run build && npm prune --omit=dev
+
+# node.exe from nodejs.org, checked against its published checksum
+FROM --platform=$BUILDPLATFORM alpine:3.24 AS node-windows
+ARG NODE_VERSION=24.24.0
+RUN apk add --no-cache unzip >/dev/null \
+ && wget -q https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-win-x64.zip https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt \
+ && grep " node-v${NODE_VERSION}-win-x64.zip\$" SHASUMS256.txt | sha256sum -c - \
+ && unzip -q -j node-v${NODE_VERSION}-win-x64.zip node-v${NODE_VERSION}-win-x64/node.exe -d /out
+
+FROM mcr.microsoft.com/windows/nanoserver:${WINDOWS_VERSION}
+COPY --from=node-windows /out/node.exe C:/node/node.exe
+ENV PATH="C:\\node;C:\\Windows\\System32;C:\\Windows"
+WORKDIR C:/app
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
+COPY --from=build /build/node_modules ./node_modules
+COPY --from=build /build/dist ./dist
+COPY package.json ./
+# The agent's page: read from C:/app/web, two levels up from dist/src
+COPY web ./web
+COPY src/audiohook/LICENSE ./licenses/genesys-audiohook-LICENSE
+# Nano Server runs as ContainerUser (not an administrator) by default
+USER ContainerUser
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 CMD ["C:\\node\\node.exe", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/health/check').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+CMD ["C:\\node\\node.exe", "dist/src/index.js"]
