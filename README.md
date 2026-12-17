@@ -258,9 +258,10 @@ docker compose -f docker-compose.hub.yml logs gateway | grep -E "agent page|tran
 ```
 
 The log must say `agent page on at /agent/`. Then open the address above with a conversation id and the key, and run
-a test call with `test-client --conversation <that id>`. Without `OPENAI_API_KEY` the page says **This call isn't
-being transcribed**: the transcript and the notes need transcription on (`transcription on` in the log), and the
-OpenAI project must be allowed to use `gpt-live-transcribe` and the notes model (`NOTES_MODEL`, default `gpt-6-luna`).
+a test call with `test-client --conversation <that id>`. With neither `STT_STREAM_URL` nor `OPENAI_API_KEY` the page
+says **This call isn't being transcribed**: the transcript needs transcription on (`transcription on` in the log). For
+the streaming service add `STT_STREAM_URL` and `STT_MODEL` to `.env`. Notes need `OPENAI_API_KEY`, and the OpenAI
+project must be allowed to use the notes model (`NOTES_MODEL`, default `gpt-6-luna`).
 
 ### Showing it in Genesys (Interaction Widget)
 
